@@ -1,0 +1,37 @@
+import { test, expect } from '@playwright/test';
+
+test('test', async ({ page }) => {
+  await page.goto('http://localhost:5173/');
+  await page.getByRole('link', { name: 'Criar conta' }).click();
+  await page.getByRole('textbox', { name: 'Nome' }).click();
+  await page.getByRole('textbox', { name: 'Nome' }).fill('amigo1');
+  await page.getByRole('textbox', { name: 'Nome' }).press('Tab');
+  await page.getByRole('textbox', { name: 'E-mail' }).fill('exemplo@voce.com');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('Tab');
+  await page.getByRole('textbox', { name: 'Senha' }).fill('123456');
+  await page.getByRole('textbox', { name: 'Senha' }).press('Tab');
+  await page.getByRole('button', { name: 'Criar conta e continuar' }).press('Enter');
+  await page.getByRole('textbox', { name: 'E-mail' }).click();
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('ArrowLeft');
+  await page.getByRole('textbox', { name: 'E-mail' }).fill('exemplo2@voce.com');
+  await page.getByRole('textbox', { name: 'E-mail' }).press('Tab');
+  await page.getByRole('textbox', { name: 'Senha' }).press('Tab');
+  await page.getByRole('button', { name: 'Criar conta e continuar' }).press('Enter');
+  await page.getByRole('button', { name: 'Criar Novo Grupo' }).click();
+  await page.getByRole('textbox', { name: 'Nome do grupo *' }).click();
+  await page.getByRole('textbox', { name: 'Nome do grupo *' }).fill('aaaaaaaaaaaa');
+  await page.getByRole('textbox', { name: 'Descrição / Regras' }).click();
+  await page.getByRole('textbox', { name: 'Descrição / Regras' }).fill('asasa');
+  await page.getByRole('textbox', { name: 'Descrição / Regras' }).press('Tab');
+  await page.getByRole('textbox', { name: 'Valor sugerido do presente (R' }).press('Tab');
+  await page.getByRole('textbox', { name: 'Data do sorteio *' }).press('Tab');
+  await page.getByRole('button', { name: 'Criar Grupo' }).click();
+});
