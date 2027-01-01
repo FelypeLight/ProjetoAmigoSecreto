@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db.js';
+import { EMAIL_ERROR_MESSAGE, strictEmailSchema } from '../lib/validation.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.js';
 import { generateDerangement, MIN_PARTICIPANTS } from '../services/drawEngine.js';
 import { emailService } from '../services/emailService.js';
@@ -10,6 +11,19 @@ import { emailService } from '../services/emailService.js';
 export const groupsRouter = Router();
 
 const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+
+const maxParticipantsSchema = z
+  .number({
+    invalid_type_error: 'O limite de participantes deve ser um número inteiro.',
+  })
+  .int('O limite de participantes deve ser um número inteiro.')
+  .min(
+    MIN_PARTICIPANTS,
+    `O limite de participantes deve ser no mínimo ${MIN_PARTICIPANTS}.`
+  )
+  .max(10_000, 'O limite de participantes pode ser no máximo 10.000.')
+  .nullable()
+  .optional();
 
 const createGroupSchema = z
   .object({
@@ -37,11 +51,45 @@ const createGroupSchema = z
       .string()
       .trim()
       .regex(isoDateRegex, 'Informe a data da revelação no formato AAAA-MM-DD.'),
+    maxParticipants: maxParticipantsSchema,
+    allowViewOthersWishlist: z.boolean().optional().default(false),
   })
   .refine((data) => data.revealDate >= data.drawDate, {
     message: 'A data da revelação deve ser igual ou posterior à data do sorteio.',
     path: ['revealDate'],
   });
+
+const updateGroupSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(3, 'O nome do grupo deve ter pelo menos 3 caracteres.')
+    .max(80, 'O nome do grupo pode ter no máximo 80 caracteres.')
+    .optional(),
+  description: z
+    .string()
+    .trim()
+    .max(600, 'A descrição/regras pode ter no máximo 600 caracteres.')
+    .optional(),
+  suggestedValue: z
+    .number()
+    .int('O valor sugerido deve ser um inteiro em centavos.')
+    .min(0, 'O valor sugerido não pode ser negativo.')
+    .max(10_000_000, 'Valor sugerido muito alto.')
+    .optional(),
+  drawDate: z
+    .string()
+    .trim()
+    .regex(isoDateRegex, 'Informe a data do sorteio no formato AAAA-MM-DD.')
+    .optional(),
+  revealDate: z
+    .string()
+    .trim()
+    .regex(isoDateRegex, 'Informe a data da revelação no formato AAAA-MM-DD.')
+    .optional(),
+  maxParticipants: maxParticipantsSchema,
+  allowViewOthersWishlist: z.boolean().optional(),
+});
 
 const wishlistSchema = z.object({
   wishlist: z
@@ -51,11 +99,7 @@ const wishlistSchema = z.object({
 });
 
 const inviteEmailSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email('Informe um e-mail válido para enviar o convite.'),
+  email: strictEmailSchema,
 });
 
 const respondJoinRequestSchema = z.object({
@@ -69,6 +113,8 @@ interface GroupRow {
   suggestedValue: number;
   drawDate: string;
   revealDate: string;
+  maxParticipants: number | null;
+  allowViewOthersWishlist: number;
   inviteToken: string;
   isDrawn: number;
   drawnAt: string | null;
@@ -102,6 +148,8 @@ function formatGroupSummary(row: GroupSummaryRow, currentUserId: string) {
     suggestedValue: row.suggestedValue,
     drawDate: row.drawDate,
     revealDate: row.revealDate,
+    maxParticipants: row.maxParticipants ?? null,
+    allowViewOthersWishlist: row.allowViewOthersWishlist === 1,
     ...(isAdmin ? { inviteToken: row.inviteToken } : {}),
     isDrawn: row.isDrawn === 1,
     drawnAt: row.drawnAt,
@@ -136,7 +184,9 @@ groupsRouter.get('/invite/:inviteToken', optionalAuth, (req, res) => {
         g.description,
         g.suggestedValue,
         g.drawDate,
-        g.isDrawn
+        g.maxParticipants,
+        g.isDrawn,
+        (SELECT COUNT(*) FROM group_members gm WHERE gm.groupId = g.id) AS currentParticipants
       FROM groups g
       WHERE g.inviteToken = ?
     `
@@ -148,7 +198,9 @@ groupsRouter.get('/invite/:inviteToken', optionalAuth, (req, res) => {
         description: string;
         suggestedValue: number;
         drawDate: string;
+        maxParticipants: number | null;
         isDrawn: number;
+        currentParticipants: number;
       }
     | undefined;
 
@@ -180,6 +232,8 @@ groupsRouter.get('/invite/:inviteToken', optionalAuth, (req, res) => {
       description: row.description,
       suggestedValue: row.suggestedValue,
       drawDate: row.drawDate,
+      currentParticipants: row.currentParticipants,
+      maxParticipants: row.maxParticipants ?? null,
       isDrawn: row.isDrawn === 1,
       isMember,
       userRequestStatus,
@@ -207,6 +261,8 @@ groupsRouter.get('/', (req, res) => {
         g.suggestedValue,
         g.drawDate,
         g.revealDate,
+        g.maxParticipants,
+        g.allowViewOthersWishlist,
         g.inviteToken,
         g.isDrawn,
         g.drawnAt,
@@ -247,7 +303,15 @@ groupsRouter.post('/', (req, res, next) => {
     }
 
     const userId = req.user!.id;
-    const { name, description, suggestedValue, drawDate, revealDate } = parsed.data;
+    const {
+      name,
+      description,
+      suggestedValue,
+      drawDate,
+      revealDate,
+      maxParticipants,
+      allowViewOthersWishlist,
+    } = parsed.data;
     const groupId = randomUUID();
     const memberId = randomUUID();
     const inviteToken = generateInviteToken();
@@ -255,10 +319,21 @@ groupsRouter.post('/', (req, res, next) => {
     const createTx = db.transaction(() => {
       db.prepare(
         `
-        INSERT INTO groups (id, name, description, suggestedValue, drawDate, revealDate, inviteToken, isDrawn, adminId)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+        INSERT INTO groups (id, name, description, suggestedValue, drawDate, revealDate, maxParticipants, allowViewOthersWishlist, inviteToken, isDrawn, adminId)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
       `
-      ).run(groupId, name, description, suggestedValue, drawDate, revealDate, inviteToken, userId);
+      ).run(
+        groupId,
+        name,
+        description,
+        suggestedValue,
+        drawDate,
+        revealDate,
+        maxParticipants ?? null,
+        allowViewOthersWishlist ? 1 : 0,
+        inviteToken,
+        userId
+      );
 
       db.prepare(
         `
@@ -417,8 +492,10 @@ groupsRouter.post('/:groupId/requests/:requestId/respond', (req, res, next) => {
 
     const respondTx = db.transaction(() => {
       const group = db
-        .prepare('SELECT id, name, adminId, isDrawn FROM groups WHERE id = ?')
-        .get(groupId) as Pick<GroupRow, 'id' | 'name' | 'adminId' | 'isDrawn'> | undefined;
+        .prepare('SELECT id, name, adminId, isDrawn, maxParticipants FROM groups WHERE id = ?')
+        .get(groupId) as
+        | Pick<GroupRow, 'id' | 'name' | 'adminId' | 'isDrawn' | 'maxParticipants'>
+        | undefined;
 
       if (!group) {
         return { status: 404 as const, error: 'Grupo não encontrado.' };
@@ -455,6 +532,19 @@ groupsRouter.post('/:groupId/requests/:requestId/respond', (req, res, next) => {
             status: 409 as const,
             error: 'Este grupo já realizou o sorteio e não aceita novos participantes.',
           };
+        }
+
+        if (group.maxParticipants !== null) {
+          const countRow = db
+            .prepare('SELECT COUNT(*) AS count FROM group_members WHERE groupId = ?')
+            .get(groupId) as { count: number };
+
+          if (countRow.count >= group.maxParticipants) {
+            return {
+              status: 400 as const,
+              error: 'O grupo já atingiu o limite máximo de participantes.',
+            };
+          }
         }
 
         db.prepare(
@@ -564,17 +654,41 @@ groupsRouter.get('/:id', (req, res) => {
     )
     .all(id, group.adminId) as GroupMemberRow[];
 
-  const formattedMembers = members.map((m) => ({
-    id: m.id,
-    userId: m.userId,
-    name: m.name,
-    wishlist: m.wishlist,
-    hasViewedDraw: m.hasViewedDraw === 1,
-    viewedAt: m.viewedAt,
-    joinedAt: m.joinedAt,
-    isAdmin: m.userId === group.adminId,
-    isMe: m.userId === userId,
-  }));
+  const allowViewOthersWishlist = group.allowViewOthersWishlist === 1;
+  let revealedMatchUserId: string | null = null;
+
+  // Only reveal the assigned match's wishlist after the user has opened /my-match,
+  // avoiding any leak of secret pairings via DevTools/Network before reveal.
+  if (
+    !allowViewOthersWishlist &&
+    group.isDrawn === 1 &&
+    membership.hasViewedDraw === 1
+  ) {
+    const myMatch = db
+      .prepare('SELECT receiverId FROM draw_results WHERE groupId = ? AND giverId = ?')
+      .get(id, userId) as { receiverId: string } | undefined;
+    revealedMatchUserId = myMatch?.receiverId ?? null;
+  }
+
+  const formattedMembers = members.map((m) => {
+    const isMe = m.userId === userId;
+    const canSeeWishlist =
+      allowViewOthersWishlist ||
+      isMe ||
+      (revealedMatchUserId !== null && m.userId === revealedMatchUserId);
+
+    return {
+      id: m.id,
+      userId: m.userId,
+      name: m.name,
+      ...(canSeeWishlist ? { wishlist: m.wishlist } : {}),
+      hasViewedDraw: m.hasViewedDraw === 1,
+      viewedAt: m.viewedAt,
+      joinedAt: m.joinedAt,
+      isAdmin: m.userId === group.adminId,
+      isMe,
+    };
+  });
 
   const isAdmin = group.adminId === userId;
 
@@ -586,6 +700,8 @@ groupsRouter.get('/:id', (req, res) => {
       suggestedValue: group.suggestedValue,
       drawDate: group.drawDate,
       revealDate: group.revealDate,
+      maxParticipants: group.maxParticipants ?? null,
+      allowViewOthersWishlist,
       ...(isAdmin ? { inviteToken: group.inviteToken } : {}),
       isDrawn: group.isDrawn === 1,
       drawnAt: group.drawnAt,
@@ -601,6 +717,158 @@ groupsRouter.get('/:id', (req, res) => {
     },
     members: formattedMembers,
   });
+});
+
+/**
+ * PATCH /api/groups/:id — Admin edits group settings with integrity checks.
+ */
+groupsRouter.patch('/:id', (req, res, next) => {
+  try {
+    const userId = req.user!.id;
+    const { id } = req.params;
+
+    const parsed = updateGroupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dados inválidos para atualizar o grupo.',
+      });
+      return;
+    }
+
+    const payload = parsed.data;
+
+    const updateTx = db.transaction(() => {
+      const group = db
+        .prepare('SELECT * FROM groups WHERE id = ?')
+        .get(id) as GroupRow | undefined;
+
+      if (!group) {
+        return { status: 404 as const, error: 'Grupo não encontrado.' };
+      }
+
+      if (group.adminId !== userId) {
+        return {
+          status: 403 as const,
+          error: 'Apenas o administrador do grupo pode editar as configurações.',
+        };
+      }
+
+      const isDrawn = group.isDrawn === 1;
+
+      if (isDrawn) {
+        if (
+          payload.maxParticipants !== undefined &&
+          payload.maxParticipants !== group.maxParticipants
+        ) {
+          return {
+            status: 409 as const,
+            error: 'Não é possível alterar o limite de participantes após o sorteio.',
+          };
+        }
+
+        if (payload.drawDate !== undefined && payload.drawDate !== group.drawDate) {
+          return {
+            status: 409 as const,
+            error: 'Não é possível alterar a data do sorteio após o sorteio.',
+          };
+        }
+      }
+
+      const nextName = payload.name ?? group.name;
+      const nextDescription = payload.description ?? group.description;
+      const nextSuggestedValue = payload.suggestedValue ?? group.suggestedValue;
+      const nextDrawDate = payload.drawDate ?? group.drawDate;
+      const nextRevealDate = payload.revealDate ?? group.revealDate;
+      const nextMaxParticipants =
+        payload.maxParticipants === undefined
+          ? group.maxParticipants
+          : payload.maxParticipants;
+      const nextAllowViewOthersWishlist =
+        payload.allowViewOthersWishlist === undefined
+          ? group.allowViewOthersWishlist
+          : payload.allowViewOthersWishlist
+            ? 1
+            : 0;
+
+      if (nextRevealDate < nextDrawDate) {
+        return {
+          status: 400 as const,
+          error: 'A data da revelação deve ser igual ou posterior à data do sorteio.',
+        };
+      }
+
+      const countRow = db
+        .prepare('SELECT COUNT(*) AS count FROM group_members WHERE groupId = ?')
+        .get(id) as { count: number };
+
+      if (nextMaxParticipants !== null && nextMaxParticipants < countRow.count) {
+        return {
+          status: 400 as const,
+          error: `O limite de participantes não pode ser menor que a quantidade atual de membros (${countRow.count}).`,
+        };
+      }
+
+      db.prepare(
+        `
+        UPDATE groups
+        SET
+          name = ?,
+          description = ?,
+          suggestedValue = ?,
+          drawDate = ?,
+          revealDate = ?,
+          maxParticipants = ?,
+          allowViewOthersWishlist = ?
+        WHERE id = ?
+      `
+      ).run(
+        nextName,
+        nextDescription,
+        nextSuggestedValue,
+        nextDrawDate,
+        nextRevealDate,
+        nextMaxParticipants,
+        nextAllowViewOthersWishlist,
+        id
+      );
+
+      const updated = db
+        .prepare(
+          `
+          SELECT
+            g.*,
+            u.name AS adminName,
+            (SELECT COUNT(*) FROM group_members gm2 WHERE gm2.groupId = g.id) AS memberCount,
+            (SELECT COUNT(*) FROM group_members gm3 WHERE gm3.groupId = g.id AND gm3.hasViewedDraw = 1) AS viewedCount,
+            me.hasViewedDraw AS myHasViewedDraw
+          FROM groups g
+          INNER JOIN users u ON u.id = g.adminId
+          INNER JOIN group_members me ON me.groupId = g.id AND me.userId = ?
+          WHERE g.id = ?
+        `
+        )
+        .get(userId, id) as GroupSummaryRow;
+
+      return {
+        status: 200 as const,
+        data: {
+          ok: true,
+          group: formatGroupSummary(updated, userId),
+          message: 'Configurações do grupo atualizadas com sucesso!',
+        },
+      };
+    });
+
+    const outcome = updateTx();
+    if ('error' in outcome) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+
+    res.json(outcome.data);
+  } catch (err) {
+    next(err);
+  }
 });
 
 /**
@@ -687,9 +955,9 @@ groupsRouter.delete('/:id/members/:memberId', (req, res) => {
 });
 
 /**
- * POST /api/groups/:id/invite-email — Sends an invite email using the isolated email service.
+ * POST /api/groups/:id/invite-email (and /invite alias) — Sends an invite email using the isolated email service.
  */
-groupsRouter.post('/:id/invite-email', async (req, res, next) => {
+const handleSendInviteEmail: RequestHandler = async (req, res, next) => {
   try {
     const userId = req.user!.id;
     const { id } = req.params;
@@ -697,7 +965,7 @@ groupsRouter.post('/:id/invite-email', async (req, res, next) => {
     const parsed = inviteEmailSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
-        error: parsed.error.issues[0]?.message ?? 'E-mail de convite inválido.',
+        error: parsed.error.issues[0]?.message ?? EMAIL_ERROR_MESSAGE,
       });
       return;
     }
@@ -742,7 +1010,10 @@ groupsRouter.post('/:id/invite-email', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
+};
+
+groupsRouter.post('/:id/invite-email', handleSendInviteEmail);
+groupsRouter.post('/:id/invite', handleSendInviteEmail);
 
 /**
  * POST /api/groups/:id/draw — Executes the atomic derangement draw (admin only, >= 3 members).

@@ -108,14 +108,18 @@ describe('API de Grupos, Solicitações de Entrada e Privacidade do Sorteio', ()
       );
       assert.equal(previewRes.status, 200);
       assert.deepEqual(Object.keys(previewRes.body.invite).sort(), [
+        'currentParticipants',
         'description',
         'drawDate',
         'isDrawn',
         'isMember',
+        'maxParticipants',
         'name',
         'suggestedValue',
         'userRequestStatus',
       ]);
+      assert.equal(previewRes.body.invite.currentParticipants, 1);
+      assert.equal(previewRes.body.invite.maxParticipants, null);
       assert.equal(previewRes.body.invite.name, 'Natal da Família');
       assert.equal(previewRes.body.invite.description, 'Sem vales-presente!');
       assert.equal(previewRes.body.invite.suggestedValue, 10000);
@@ -426,5 +430,327 @@ describe('API de Grupos, Solicitações de Entrada e Privacidade do Sorteio', ()
     }>('GET', `/api/groups/${groupId}`, { token: ana.token });
     assert.equal(adminViewAfter.body.group.viewedCount, 3);
     assert.ok(adminViewAfter.body.members.every((m) => m.hasViewedDraw));
+  });
+
+  it('valida limite de participantes, visibilidade da wishlist, edição do grupo e e-mail rigoroso', async () => {
+    const registerUser = async (name: string, email: string) => {
+      const res = await request<{
+        token: string;
+        user: { id: string; name: string; email: string };
+      }>('POST', '/api/auth/register', {
+        body: { name, email, password: 'password123' },
+      });
+      assert.equal(res.status, 201);
+      return { ...res.body.user, token: res.body.token };
+    };
+
+    // 1. Strict email validation & normalization on register
+    for (const badEmail of [
+      'invalido',
+      'user@domain',
+      'user@domain.c',
+      'user..name@domain.com',
+      'user@.com',
+      'user name@domain.com',
+      '',
+    ]) {
+      const res = await request<{ error: string }>('POST', '/api/auth/register', {
+        body: { name: 'Teste', email: badEmail, password: 'password123' },
+      });
+      assert.equal(res.status, 400, `Expected 400 for email: ${badEmail}`);
+      assert.equal(res.body.error, 'Por favor, informe um e-mail válido.');
+    }
+
+    const admin = await registerUser('Admin Teste', '  Admin.Limits@Example.COM  ');
+    assert.equal(admin.email, 'admin.limits@example.com');
+    const p2 = await registerUser('P2', 'p2.limits@example.com');
+    const p3 = await registerUser('P3', 'p3.limits@example.com');
+    const p4 = await registerUser('P4', 'p4.limits@example.com');
+
+    // 2. Reject maxParticipants < 3 on create
+    const invalidMaxRes = await request('POST', '/api/groups', {
+      token: admin.token,
+      body: {
+        name: 'Grupo Inválido',
+        description: '',
+        suggestedValue: 5000,
+        drawDate: '2026-12-10',
+        revealDate: '2026-12-24',
+        maxParticipants: 2,
+      },
+    });
+    assert.equal(invalidMaxRes.status, 400);
+
+    // 3. Create group with maxParticipants: 3 and allowViewOthersWishlist: false
+    const createdRes = await request<{
+      group: {
+        id: string;
+        inviteToken: string;
+        maxParticipants: number | null;
+        allowViewOthersWishlist: boolean;
+      };
+    }>('POST', '/api/groups', {
+      token: admin.token,
+      body: {
+        name: 'Grupo Limite 3',
+        description: 'Teste completo',
+        suggestedValue: 8000,
+        drawDate: '2026-12-10',
+        revealDate: '2026-12-24',
+        maxParticipants: 3,
+        allowViewOthersWishlist: false,
+      },
+    });
+    assert.equal(createdRes.status, 201);
+    assert.equal(createdRes.body.group.maxParticipants, 3);
+    assert.equal(createdRes.body.group.allowViewOthersWishlist, false);
+    const { id: groupId, inviteToken } = createdRes.body.group;
+
+    // 4. Strict email validation on both /invite and /invite-email
+    for (const endpoint of [
+      `/api/groups/${groupId}/invite`,
+      `/api/groups/${groupId}/invite-email`,
+    ]) {
+      const badInvite = await request<{ error: string }>('POST', endpoint, {
+        token: admin.token,
+        body: { email: 'sem-dominio@teste' },
+      });
+      assert.equal(badInvite.status, 400);
+      assert.equal(badInvite.body.error, 'Por favor, informe um e-mail válido.');
+    }
+
+    const validInviteAlias = await request<{
+      ok: boolean;
+      result: { delivered: boolean; previewMessage: string };
+    }>('POST', `/api/groups/${groupId}/invite`, {
+      token: admin.token,
+      body: { email: '  Convidado@Example.COM ' },
+    });
+    assert.equal(validInviteAlias.status, 200);
+    assert.equal(validInviteAlias.body.ok, true);
+    assert.equal(validInviteAlias.body.result.delivered, true);
+    assert.ok(validInviteAlias.body.result.previewMessage.includes('convidado@example.com'));
+
+    // 5. Three users request to join while slots are open (1 / 3)
+    const r2 = await request<{ request: { id: string } }>(
+      'POST',
+      `/api/groups/invite/${inviteToken}/request`,
+      { token: p2.token }
+    );
+    const r3 = await request<{ request: { id: string } }>(
+      'POST',
+      `/api/groups/invite/${inviteToken}/request`,
+      { token: p3.token }
+    );
+    const r4 = await request<{ request: { id: string } }>(
+      'POST',
+      `/api/groups/invite/${inviteToken}/request`,
+      { token: p4.token }
+    );
+    assert.equal(r2.status, 201);
+    assert.equal(r3.status, 201);
+    assert.equal(r4.status, 201);
+
+    // Approve p2 and p3 -> reaches 3 / 3
+    assert.equal(
+      (
+        await request('POST', `/api/groups/${groupId}/requests/${r2.body.request.id}/respond`, {
+          token: admin.token,
+          body: { action: 'APPROVE' },
+        })
+      ).status,
+      200
+    );
+    assert.equal(
+      (
+        await request('POST', `/api/groups/${groupId}/requests/${r3.body.request.id}/respond`, {
+          token: admin.token,
+          body: { action: 'APPROVE' },
+        })
+      ).status,
+      200
+    );
+
+    // Invite preview reflects full capacity
+    const fullPreview = await request<{
+      invite: { currentParticipants: number; maxParticipants: number | null };
+    }>('GET', `/api/groups/invite/${inviteToken}`);
+    assert.equal(fullPreview.status, 200);
+    assert.equal(fullPreview.body.invite.currentParticipants, 3);
+    assert.equal(fullPreview.body.invite.maxParticipants, 3);
+
+    // Approving p4 must fail with 400 Bad Request
+    const approveFull = await request<{ error: string }>(
+      'POST',
+      `/api/groups/${groupId}/requests/${r4.body.request.id}/respond`,
+      { token: admin.token, body: { action: 'APPROVE' } }
+    );
+    assert.equal(approveFull.status, 400);
+    assert.equal(
+      approveFull.body.error,
+      'O grupo já atingiu o limite máximo de participantes.'
+    );
+
+    // 6. Wishlist privacy checks before draw
+    await request('PATCH', `/api/groups/${groupId}/wishlist`, {
+      token: admin.token,
+      body: { wishlist: 'Desejo do Admin' },
+    });
+    await request('PATCH', `/api/groups/${groupId}/wishlist`, {
+      token: p2.token,
+      body: { wishlist: 'Desejo Secreto P2' },
+    });
+    await request('PATCH', `/api/groups/${groupId}/wishlist`, {
+      token: p3.token,
+      body: { wishlist: 'Desejo Secreto P3' },
+    });
+
+    const preDrawDetail = await request<{
+      members: Array<{ userId: string; wishlist?: string }>;
+    }>('GET', `/api/groups/${groupId}`, { token: admin.token });
+    assert.equal(preDrawDetail.status, 200);
+    for (const m of preDrawDetail.body.members) {
+      if (m.userId === admin.id) {
+        assert.equal(m.wishlist, 'Desejo do Admin');
+      } else {
+        assert.equal('wishlist' in m, false);
+      }
+    }
+
+    // 7. PATCH /api/groups/:id — RBAC & integrity rules
+    const nonAdminPatch = await request('PATCH', `/api/groups/${groupId}`, {
+      token: p2.token,
+      body: { name: 'Tentativa Hack' },
+    });
+    assert.equal(nonAdminPatch.status, 403);
+
+    // Cannot reduce maxParticipants below current (3) — e.g. 2 is rejected
+    const reduceTooLow = await request('PATCH', `/api/groups/${groupId}`, {
+      token: admin.token,
+      body: { maxParticipants: 2 },
+    });
+    assert.equal(reduceTooLow.status, 400);
+
+    // Update to maxParticipants: 5 before draw -> succeeds
+    const validPatch = await request<{
+      group: { name: string; maxParticipants: number; allowViewOthersWishlist: boolean };
+    }>('PATCH', `/api/groups/${groupId}`, {
+      token: admin.token,
+      body: {
+        name: 'Grupo Editado',
+        description: 'Nova descrição',
+        suggestedValue: 12000,
+        drawDate: '2026-12-12',
+        revealDate: '2026-12-25',
+        maxParticipants: 5,
+      },
+    });
+    assert.equal(validPatch.status, 200);
+    assert.equal(validPatch.body.group.name, 'Grupo Editado');
+    assert.equal(validPatch.body.group.maxParticipants, 5);
+
+    // Add p4 now that capacity increased to 5, then verify cannot shrink below 4
+    assert.equal(
+      (
+        await request('POST', `/api/groups/${groupId}/requests/${r4.body.request.id}/respond`, {
+          token: admin.token,
+          body: { action: 'APPROVE' },
+        })
+      ).status,
+      200
+    );
+
+    const shrinkBelowCurrent = await request('PATCH', `/api/groups/${groupId}`, {
+      token: admin.token,
+      body: { maxParticipants: 3 },
+    });
+    assert.equal(shrinkBelowCurrent.status, 400);
+
+    // 8. Draw and verify wishlist privacy + post-draw PATCH locks
+    assert.equal(
+      (await request('POST', `/api/groups/${groupId}/draw`, { token: admin.token })).status,
+      200
+    );
+
+    // Before /my-match, still omit ALL other members' wishlists
+    const postDrawBeforeReveal = await request<{
+      members: Array<{ userId: string; wishlist?: string }>;
+    }>('GET', `/api/groups/${groupId}`, { token: admin.token });
+    for (const m of postDrawBeforeReveal.body.members) {
+      if (m.userId === admin.id) {
+        assert.equal(m.wishlist, 'Desejo do Admin');
+      } else {
+        assert.equal('wishlist' in m, false);
+      }
+    }
+
+    // /my-match ALWAYS returns the drawn friend's wishlist
+    const myMatch = await request<{ match: { id: string; wishlist: string } }>(
+      'GET',
+      `/api/groups/${groupId}/my-match`,
+      { token: admin.token }
+    );
+    assert.equal(myMatch.status, 200);
+    assert.ok(typeof myMatch.body.match.wishlist === 'string');
+
+    // After reveal, only self and revealed match include wishlist
+    const postDrawAfterReveal = await request<{
+      members: Array<{ userId: string; wishlist?: string }>;
+    }>('GET', `/api/groups/${groupId}`, { token: admin.token });
+    const serialized = JSON.stringify(postDrawAfterReveal.body);
+    assert.ok(!serialized.includes('receiverId'));
+    assert.ok(!serialized.includes('giverId'));
+    for (const m of postDrawAfterReveal.body.members) {
+      if (m.userId === admin.id || m.userId === myMatch.body.match.id) {
+        assert.equal('wishlist' in m, true);
+      } else {
+        assert.equal('wishlist' in m, false);
+      }
+    }
+
+    // Post-draw locks on maxParticipants and drawDate
+    assert.equal(
+      (
+        await request('PATCH', `/api/groups/${groupId}`, {
+          token: admin.token,
+          body: { maxParticipants: 10 },
+        })
+      ).status,
+      409
+    );
+    assert.equal(
+      (
+        await request('PATCH', `/api/groups/${groupId}`, {
+          token: admin.token,
+          body: { drawDate: '2026-12-15' },
+        })
+      ).status,
+      409
+    );
+
+    // Allowed post-draw updates (title, description, revealDate, allowViewOthersWishlist)
+    const allowPostDraw = await request<{
+      group: { name: string; revealDate: string; allowViewOthersWishlist: boolean };
+    }>('PATCH', `/api/groups/${groupId}`, {
+      token: admin.token,
+      body: {
+        name: 'Grupo Pós-Sorteio',
+        description: 'Nova regra pós-sorteio',
+        revealDate: '2026-12-26',
+        allowViewOthersWishlist: true,
+      },
+    });
+    assert.equal(allowPostDraw.status, 200);
+    assert.equal(allowPostDraw.body.group.name, 'Grupo Pós-Sorteio');
+    assert.equal(allowPostDraw.body.group.revealDate, '2026-12-26');
+    assert.equal(allowPostDraw.body.group.allowViewOthersWishlist, true);
+
+    // When allowViewOthersWishlist is true, everyone's wishlist is returned
+    const visibleAllDetail = await request<{
+      members: Array<{ userId: string; wishlist?: string }>;
+    }>('GET', `/api/groups/${groupId}`, { token: admin.token });
+    for (const m of visibleAllDetail.body.members) {
+      assert.equal('wishlist' in m, true);
+    }
   });
 });

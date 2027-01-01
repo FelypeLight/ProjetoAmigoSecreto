@@ -4,7 +4,7 @@ Participantes "comuns" do grupo podem enviar link e/ou email de convite para ace
 
 Ao compartilhar o link de convite e o convidado acessar e aceitar, ele já está participando. O ideal seria o seguinte: Convidado acessa o link compartilhado, clica no botão para criar fazer login ou se cadastrar, ao fazer login, aparece o convite do evento, e há um botão "Pedir para entrar no grupo", quando o usuário clicar, é enviado uma solicitação ao admin. No menu de notificações do admin é recebido um pedido de entrada com o nome de usuário, data e hora do pedido, e as opções de aceitar ou recusar, e dependendo da escolha do admin, o convidado entra no grupo ou é recusado; Resolvido  
 
-Adaptar a responsividade para aparelhos smartphones e tablets. Obs: A versão atual está com alguns elementos cortados do layout ao testar em aparelhos móveis;
+Adaptar a responsividade para aparelhos smartphones e tablets. Obs: A versão atual está com alguns elementos cortados do layout ao testar em aparelhos móveis; Resolvido
 
 Adicionar Paginação na lista de participantes do grupo. 10 em 10 por página
 
@@ -15,6 +15,8 @@ Adicionar limite de participantes para o grupo criado;
 No modal de criação de novo grupo, adicionar a opção: "Visualizar presentes que outros participantes pediram" com checkbox Sim ou Não;
 
 Adicionar gerenciador de grupo para o administrador do grupo, o que possibilitaria ao criador: alterar data de revelação, alterar data do sorteio, alterar limite de participantes, alterar valor do presente, alterar descrição e título do grupo; 
+
+Validação de email;
 
 Bugs:
 

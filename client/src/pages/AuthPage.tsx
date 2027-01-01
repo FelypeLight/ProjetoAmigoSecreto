@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Gift, Loader2, Lock, Mail, User as UserIcon } from 'lucide-react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { EMAIL_ERROR_MESSAGE, isValidEmail, normalizeEmail } from '../lib/format';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
@@ -31,20 +32,55 @@ export function AuthPage({ mode }: AuthPageProps) {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailTouched, setEmailTouched] = useState(false);
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFormError(null);
+    setEmailError(null);
+    setEmailTouched(false);
+  }, [mode]);
 
   if (user) {
     return <Navigate to={safeRedirect} replace />;
   }
 
+  const handleEmailChange = (value: string) => {
+    setEmail(value);
+    if (emailTouched || emailError) {
+      setEmailError(isValidEmail(value) ? null : EMAIL_ERROR_MESSAGE);
+    }
+  };
+
+  const handleEmailBlur = () => {
+    setEmailTouched(true);
+    setEmailError(isValidEmail(email) ? null : EMAIL_ERROR_MESSAGE);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setEmailTouched(true);
+
+    const normalizedEmail = normalizeEmail(email);
+    let hasError = false;
+
+    if (!isValidEmail(normalizedEmail)) {
+      setEmailError(EMAIL_ERROR_MESSAGE);
+      hasError = true;
+    } else {
+      setEmailError(null);
+    }
 
     if (isRegister && name.trim().length < 2) {
       setFormError('Informe seu nome completo (mínimo 2 caracteres).');
+      return;
+    }
+
+    if (hasError) {
       return;
     }
 
@@ -60,10 +96,10 @@ export function AuthPage({ mode }: AuthPageProps) {
     setSubmitting(true);
     try {
       if (isRegister) {
-        await register(name.trim(), email.trim(), password);
+        await register(name.trim(), normalizedEmail, password);
         toast.success('Conta criada com sucesso! Boas-vindas ao SorteioSeguro.');
       } else {
-        await login(email.trim(), password);
+        await login(normalizedEmail, password);
         toast.success('Login realizado com sucesso!');
       }
       navigate(safeRedirect, { replace: true });
@@ -84,8 +120,8 @@ export function AuthPage({ mode }: AuthPageProps) {
   const switchQuery = switchParams.toString() ? `?${switchParams.toString()}` : '';
 
   return (
-    <div className="mx-auto flex min-h-[72vh] max-w-md flex-col justify-center py-6">
-      <div className="rounded-3xl border border-stone-200/80 bg-white p-6 shadow-card sm:p-8">
+    <div className="mx-auto flex min-h-[calc(100dvh-11rem)] w-full max-w-md flex-col justify-center py-4 sm:min-h-[calc(100dvh-12rem)] sm:px-4 sm:py-6">
+      <div className="w-full rounded-3xl border border-stone-200/80 bg-white p-5 shadow-card sm:p-8">
         <div className="text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-900 text-amber-300 shadow-sm">
             <Gift className="h-6 w-6" />
@@ -104,9 +140,9 @@ export function AuthPage({ mode }: AuthPageProps) {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
           {formError && (
-            <div className="rounded-xl border border-festive-100 bg-festive-50 px-3.5 py-2.5 text-sm font-medium text-festive-800">
+            <div className="overflow-wrap-anywhere rounded-xl border border-festive-100 bg-festive-50 px-3.5 py-2.5 text-sm font-medium text-festive-800">
               {formError}
             </div>
           )}
@@ -126,7 +162,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Como seus amigos te conhecem"
-                  className="w-full rounded-xl border border-stone-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white py-2.5 pl-10 pr-3.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20 sm:text-sm"
                 />
               </div>
             </div>
@@ -144,11 +180,27 @@ export function AuthPage({ mode }: AuthPageProps) {
                 required
                 autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => handleEmailChange(e.target.value)}
+                onBlur={handleEmailBlur}
+                aria-invalid={Boolean(emailError)}
+                aria-describedby={emailError ? 'auth-email-error' : undefined}
                 placeholder="voce@exemplo.com"
-                className="w-full rounded-xl border border-stone-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                className={`min-h-[44px] w-full rounded-xl border bg-white py-2.5 pl-10 pr-3.5 text-base text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 sm:text-sm ${
+                  emailError
+                    ? 'border-festive-500 focus:border-festive-600 focus:ring-festive-500/20'
+                    : 'border-stone-300 focus:border-brand-600 focus:ring-brand-600/20'
+                }`}
               />
             </div>
+            {emailError && (
+              <p
+                id="auth-email-error"
+                role="alert"
+                className="mt-1.5 text-xs font-medium text-festive-700"
+              >
+                {emailError}
+              </p>
+            )}
           </div>
 
           <div>
@@ -166,7 +218,7 @@ export function AuthPage({ mode }: AuthPageProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={isRegister ? 'Mínimo 6 caracteres' : 'Sua senha'}
-                className="w-full rounded-xl border border-stone-300 bg-white py-2.5 pl-10 pr-3.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20"
+                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white py-2.5 pl-10 pr-3.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600/20 sm:text-sm"
               />
             </div>
           </div>
@@ -174,7 +226,7 @@ export function AuthPage({ mode }: AuthPageProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-800 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-brand-800 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-brand-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             {isRegister
@@ -193,7 +245,7 @@ export function AuthPage({ mode }: AuthPageProps) {
               Já tem uma conta?{' '}
               <Link
                 to={`/login${switchQuery}`}
-                className="font-semibold text-brand-800 underline-offset-2 hover:underline"
+                className="inline-block py-1 font-semibold text-brand-800 underline-offset-2 hover:underline"
               >
                 Fazer login
               </Link>
@@ -203,7 +255,7 @@ export function AuthPage({ mode }: AuthPageProps) {
               Ainda não tem conta?{' '}
               <Link
                 to={`/register${switchQuery}`}
-                className="font-semibold text-brand-800 underline-offset-2 hover:underline"
+                className="inline-block py-1 font-semibold text-brand-800 underline-offset-2 hover:underline"
               >
                 Cadastre-se grátis
               </Link>

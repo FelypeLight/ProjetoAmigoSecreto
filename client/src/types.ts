@@ -11,6 +11,8 @@ export interface GroupSummary {
   suggestedValue: number; // em centavos
   drawDate: string;
   revealDate: string;
+  maxParticipants: number | null;
+  allowViewOthersWishlist: boolean;
   inviteToken?: string;
   isDrawn: boolean;
   drawnAt: string | null;
@@ -32,7 +34,7 @@ export interface GroupMember {
   id: string;
   userId: string;
   name: string;
-  wishlist: string;
+  wishlist?: string;
   hasViewedDraw: boolean;
   viewedAt: string | null;
   joinedAt: string;
@@ -47,6 +49,8 @@ export interface InvitePreview {
   description: string;
   suggestedValue: number;
   drawDate: string;
+  currentParticipants: number;
+  maxParticipants: number | null;
   isDrawn: boolean;
   isMember: boolean;
   userRequestStatus: JoinRequestStatus | null;

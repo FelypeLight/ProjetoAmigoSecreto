@@ -26,6 +26,8 @@ export function createDatabase(dbPath = config.dbPath) {
       suggestedValue INTEGER NOT NULL DEFAULT 0 CHECK (suggestedValue >= 0),
       drawDate TEXT NOT NULL,
       revealDate TEXT NOT NULL,
+      maxParticipants INTEGER CHECK (maxParticipants IS NULL OR maxParticipants >= 3),
+      allowViewOthersWishlist INTEGER NOT NULL DEFAULT 0 CHECK (allowViewOthersWishlist IN (0, 1)),
       inviteToken TEXT NOT NULL UNIQUE,
       isDrawn INTEGER NOT NULL DEFAULT 0 CHECK (isDrawn IN (0, 1)),
       drawnAt TEXT,
@@ -81,6 +83,15 @@ export function createDatabase(dbPath = config.dbPath) {
     CREATE INDEX IF NOT EXISTS idx_join_requests_group_status ON join_requests(groupId, status);
     CREATE INDEX IF NOT EXISTS idx_join_requests_userId ON join_requests(userId);
   `);
+    // Idempotent migrations for existing databases created before these columns existed
+    const groupColumns = db.prepare('PRAGMA table_info(groups)').all();
+    const groupColumnNames = new Set(groupColumns.map((col) => col.name));
+    if (!groupColumnNames.has('maxParticipants')) {
+        db.exec('ALTER TABLE groups ADD COLUMN maxParticipants INTEGER CHECK (maxParticipants IS NULL OR maxParticipants >= 3)');
+    }
+    if (!groupColumnNames.has('allowViewOthersWishlist')) {
+        db.exec('ALTER TABLE groups ADD COLUMN allowViewOthersWishlist INTEGER NOT NULL DEFAULT 0 CHECK (allowViewOthersWishlist IN (0, 1))');
+    }
     return db;
 }
 export const db = createDatabase();

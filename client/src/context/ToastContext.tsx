@@ -50,7 +50,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ showToast, success, error, info }}>
       {children}
       <div
-        className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5 sm:bottom-6 sm:right-6"
+        className="pointer-events-none fixed inset-x-4 bottom-4 z-[100] flex flex-col gap-2.5 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-full sm:max-w-sm"
         aria-live="polite"
       >
         {toasts.map((toast) => {
@@ -82,11 +82,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               role="status"
             >
               <Icon className={`mt-0.5 h-5 w-5 shrink-0 ${iconColor}`} />
-              <p className="flex-1 text-sm font-medium leading-snug">{toast.message}</p>
+              <p className="overflow-wrap-anywhere min-w-0 flex-1 text-sm font-medium leading-snug">
+                {toast.message}
+              </p>
               <button
                 type="button"
                 onClick={() => removeToast(toast.id)}
-                className="rounded-lg p-0.5 text-stone-400 transition hover:bg-stone-100 hover:text-stone-600"
+                className="-m-2 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-stone-400 transition hover:bg-stone-100 hover:text-stone-600"
                 aria-label="Fechar notificação"
               >
                 <X className="h-4 w-4" />

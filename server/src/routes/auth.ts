@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { requireAuth, signToken } from '../middleware/auth.js';
+import { strictEmailSchema } from '../lib/validation.js';
 
 export const authRouter = Router();
 
@@ -13,12 +14,7 @@ const registerSchema = z.object({
     .trim()
     .min(2, 'Informe seu nome com pelo menos 2 caracteres.')
     .max(80, 'O nome pode ter no máximo 80 caracteres.'),
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email('Informe um endereço de e-mail válido.')
-    .max(160, 'E-mail muito longo.'),
+  email: strictEmailSchema,
   password: z
     .string()
     .min(6, 'A senha deve ter pelo menos 6 caracteres.')
@@ -26,11 +22,7 @@ const registerSchema = z.object({
 });
 
 const loginSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email('Informe um endereço de e-mail válido.'),
+  email: strictEmailSchema,
   password: z.string().min(1, 'Informe sua senha.'),
 });
 
