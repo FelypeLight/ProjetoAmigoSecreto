@@ -6,10 +6,8 @@ import { config } from './config.js';
 import { createClient } from "@libsql/client";
 
 export const db = createClient({
-  url: process.env.libsql://sorteioseguro-db-anyone.aws-us-east-1.turso.io
-,
-  authToken: process.env.eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3OTg4MTM3OTAsImlkIjoiMDFhMmQxYTUtYjkwMS03YTg4LWI2YmQtODI4YzMzNjBjZDUwIiwia2lkIjoid3ZFR2pwbnpGTlR5djFTZ241V0MxalAxWjN3VXZfLTZaRXV0LVhtZFB2VSIsInJpZCI6IjQwODU5MjUwLTYzZTctNDgwYi05ZWU0LTg2ODBmYTY2OWZlNiJ9.z6KIrWGQHpBBo6KX5ESKs9cKGfTwvLYP4qKrx9BOOMUYpAL0p6RncVXxu82VZpTbmSdwOOMYTj0ovncI5e5VDg
-,
+  url: process.env.TURSO_DATABASE_URL!,
+  authToken: process.env.TURSO_AUTH_TOKEN!,
 });
 
 export function createDatabase(dbPath: string = config.dbPath): Database.Database {
